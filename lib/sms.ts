@@ -37,20 +37,64 @@ export async function sendSms(to: string, text: string, reference?: string): Pro
       body: JSON.stringify({ from: env("NEXTSMS_SENDER_ID"), to, text, flash: 0, ...(reference ? { reference } : {}) }),
       signal: AbortSignal.timeout(20_000),
     });
-    const j = (await res.json().catch(() => null)) as {
-      messages?: { id?: string; messageId?: string; status?: { groupName?: string; name?: string; description?: string } }[];
-      id?: string;
-      message?: string;
-    } | null;
-    if (!res.ok) return { ok: false, error: `HTTP ${res.status}${j?.message ? `: ${j.message}` : ""}`.slice(0, 200) };
-    const m = j?.messages?.[0];
-    const group = m?.status?.groupName?.toUpperCase() ?? "";
-    // PENDING / DELIVERED / SENT are acceptable; REJECTED / UNDELIVERABLE / EXPIRED are not.
-    if (group && !/^(PENDING|DELIVERED|SENT|ACCEPTED)/.test(group)) {
-      return { ok: false, error: `${group} ${m?.status?.name ?? ""} ${m?.status?.description ?? ""}`.trim().slice(0, 200) };
-    }
-    const ref = m?.messageId ?? m?.id ?? j?.id;
-    return { ok: true, ref: ref != null ? String(ref) : null }; // NextSMS returns the id as a number
+    return await readSendResponse(res);
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.name : "network" };
+  }
+}
+
+type NextSmsReply = {
+  messages?: { status?: { groupName?: string; name?: string; description?: string } }[];
+  message?: string;
+};
+
+/** Shared by SMS and WhatsApp. messageId is a 64-bit integer that JSON.parse would round, so it is read from the raw text. */
+async function readSendResponse(res: Response): Promise<SendResult> {
+  const raw = await res.text();
+  let j: NextSmsReply | null = null;
+  try { j = JSON.parse(raw) as NextSmsReply; } catch { /* not JSON */ }
+  if (!res.ok) return { ok: false, error: `HTTP ${res.status}${j?.message ? `: ${j.message}` : ""}`.slice(0, 200) };
+  const m = j?.messages?.[0];
+  const group = m?.status?.groupName?.toUpperCase() ?? "";
+  // PENDING / DELIVERED / SENT / ACCEPTED are fine; REJECTED / FAILED / UNDELIVERABLE / EXPIRED are not.
+  if (group && !/^(PENDING|DELIVERED|SENT|ACCEPTED)/.test(group)) {
+    return { ok: false, error: `${group} ${m?.status?.name ?? ""} ${m?.status?.description ?? ""}`.trim().slice(0, 200) };
+  }
+  const id = /"messageId"\s*:\s*"?(\d+)"?/.exec(raw)?.[1] ?? null;
+  return { ok: true, ref: id };
+}
+
+/**
+ * WhatsApp template message (one recipient). Needs an APPROVED template; values are keyed by the template's
+ * placeholder names without braces (e.g. variable1, variable2). `urlSuffix` fills a dynamic "visit website" button.
+ * @param to 255XXXXXXXXX
+ */
+export async function sendWhatsAppTemplate(
+  to: string,
+  template: string,
+  values: Record<string, string>,
+  opts: { urlSuffix?: string; reference?: string } = {},
+): Promise<SendResult> {
+  if (smsProvider() !== "nextsms") return { ok: false, error: "WhatsApp not configured" };
+  if (!/^255\d{9}$/.test(to)) return { ok: false, error: "invalid phone number" };
+  if (Object.values(values).some((v) => !v.trim())) return { ok: false, error: "empty template value" }; // NextSMS refuses empty values
+  const base = (env("NEXTSMS_API_URL") || "https://messaging-service.co.tz").replace(/\/$/, "");
+  const path = env("NEXTSMS_TEST") === "1" ? "/api/whatsapp/v2/test/text/single" : "/api/whatsapp/v2/text/single";
+  try {
+    const res = await fetch(`${base}${path}`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${env("NEXTSMS_API_TOKEN")}`, "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({
+        account: env("NEXTSMS_WA_ACCOUNT") || "Flowercooks",
+        template,
+        to: [Number(to)], // WhatsApp wants numbers, not strings
+        ...(Object.keys(values).length ? { personalisation: [values] } : {}),
+        ...(opts.urlSuffix ? { button: { personalisation: { url_link: { parameters: [opts.urlSuffix] } } } } : {}),
+        ...(opts.reference ? { reference: opts.reference } : {}),
+      }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    return await readSendResponse(res);
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.name : "network" };
   }
