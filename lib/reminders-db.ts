@@ -27,8 +27,10 @@ export async function planReminder(kind: Kind, opts: { force?: boolean; now?: nu
   if (!dayAllows(kind, now, !!opts.force)) return { ok: false, reason: "Leo si siku ya kikumbusho hiki." };
 
   const sb = db();
+  // Reminders are marketing, so they need the opt-in. "On our way" is about an order the customer placed: no opt-in needed.
+  const custQ = sb.from("customers").select("id,name,phone,unsub_token").limit(5000);
   const [cust, ords, logged] = await Promise.all([
-    sb.from("customers").select("id,name,phone,unsub_token").eq("sms_opt_in", true).limit(5000),
+    kind === "fri" ? custQ : custQ.eq("sms_opt_in", true),
     sb.from("orders").select("customer_id,status").eq("cycle_id", cycle.id),
     sb.from("message_log").select("customer_id,status,created_at").eq("cycle_id", cycle.id).eq("channel", "sms").eq("kind", kind),
   ]);
@@ -60,7 +62,7 @@ export async function runReminder(kind: Kind, opts: { dry?: boolean; force?: boo
 
   const recipients = plan.recipients.slice(0, opts.limit ?? MAX_PER_RUN);
   const textFor = (c: Cust) =>
-    buildMessage(kind, { brand: brand(), site: site(), closes: fmtShortEAT(plan.cycle.closes_at), unsubUrl: `${site()}/u/${c.unsub_token}` });
+    buildMessage(kind, { brand: brand(), site: site(), closes: fmtShortEAT(plan.cycle.closes_at), unsubUrl: `${site()}/u/${c.unsub_token}`, name: c.name.split(" ")[0] });
   const segments = recipients.reduce((s, c) => s + smsSegments(textFor(c)).segments, 0);
   if (dry) return { ok: true, dry, planned: recipients.length, sent: 0, failed: 0, segments, sample: recipients[0] ? textFor(recipients[0]) : undefined };
   if (recipients.length === 0) return { ok: true, ...empty };
@@ -120,7 +122,11 @@ export async function whatsappList(kind: Kind, now = Date.now()): Promise<{ ok: 
   const orders = (must(ords, "cycleOrders") as OrderLite[] | null) ?? [];
   const done = new Set(((must(logged, "waLog") as LogRow[] | null) ?? []).map((r) => r.customer_id));
   const eligible = audience(kind, all, orders, new Set()); // not filtered by "already sent": we show them ticked instead
-  const text = (c: Cust) => `Habari ${c.name.split(" ")[0]}, ` + buildMessage(kind, { brand: brand(), site: site(), closes: fmtShortEAT(cycle.closes_at) });
+  const text = (c: Cust) => {
+    const first = c.name.split(" ")[0];
+    const m = buildMessage(kind, { brand: brand(), site: site(), closes: fmtShortEAT(cycle.closes_at), name: first });
+    return kind === "fri" ? m : `Habari ${first}, ` + m; // the "on our way" text already greets by name
+  };
   void now;
   return { ok: true, rows: eligible.map((c) => ({ id: c.id, name: c.name, phone: c.phone, text: text(c), sent: done.has(c.id) })) };
 }

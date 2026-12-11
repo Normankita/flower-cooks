@@ -11,7 +11,7 @@ import type { Kind } from "@/lib/reminders";
 const KINDS: { kind: Kind; title: string; when: string; wa: string }[] = [
   { kind: "wed", title: "📅 Kikumbusho cha Jumatano", when: "Hutumwa kiotomatiki Jumatano saa 4 asubuhi kwa wateja waliokubali SMS ambao hawajaagiza wiki hii.", wa: "Jumatano" },
   { kind: "thu", title: "⏰ Nafasi ya mwisho (Alhamisi)", when: "Hutumwa kiotomatiki Alhamisi saa 9 mchana kwa wasioagiza bado.", wa: "Alhamisi" },
-  { kind: "fri", title: "🛵 “Tunakuja” (Ijumaa)", when: "Unabonyeza kitufe mwenyewe unapoanza safari. Kwa wenye oda zinazosubiri kuletwa.", wa: "Ijumaa" },
+  { kind: "fri", title: "🛵 “Tunakuja” (Ijumaa)", when: "Unabonyeza kitufe mwenyewe unapoanza safari. Hutumwa kwa wote wenye oda zinazosubiri kuletwa (hawahitaji kuwa wamekubali SMS, kwa kuwa ni kuhusu oda yao), kila mmoja kwa jina lake.", wa: "Ijumaa" },
 ];
 const kindLabel: Record<string, string> = { wed: "Jumatano", thu: "Alhamisi", fri: "Ijumaa", test: "Jaribio" };
 

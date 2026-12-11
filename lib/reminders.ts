@@ -26,7 +26,7 @@ export function smsSegments(text: string): { segments: number; encoding: "GSM-7"
 }
 
 /** Wednesday/Thursday reminder and Friday "on our way" texts (Kiswahili, plain ASCII so each costs the fewest segments). */
-export function buildMessage(kind: Kind, o: { brand: string; site: string; closes: string; unsubUrl?: string }): string {
+export function buildMessage(kind: Kind, o: { brand: string; site: string; closes: string; unsubUrl?: string; name?: string }): string {
   const stop = o.unsubUrl ? `\nKujiondoa: ${o.unsubUrl}` : "";
   const order = o.site ? ` Agiza: ${o.site}` : "";
   switch (kind) {
@@ -35,7 +35,8 @@ export function buildMessage(kind: Kind, o: { brand: string; site: string; close
     case "thu":
       return `${o.brand}: Leo ndio mwisho! Oda zinafungwa ${o.closes}.${order}${stop}`;
     case "fri":
-      return `${o.brand}: Tunakuja na biriani yako sasa hivi. Tafadhali uwe tayari kupokea. Asante!${stop}`;
+      // A service message about the customer's own order: personal, no unsubscribe line, one segment for most names.
+      return `${o.brand}: Habari${o.name ? ` ${o.name}` : ""}, biriani yako iko njiani na tutafika muda mfupi ujao. Tafadhali uwe tayari kupokea. Asante kwa kutuamini!`;
   }
 }
 
@@ -51,7 +52,8 @@ const ACTIVE = new Set(["confirmed", "late_request", "delivered"]);
  * Who should get this reminder.
  * - everyone must have opted in (explicit consent), and must not have received this reminder for this cycle already;
  * - wed/thu: customers WITHOUT an active order in the cycle (past customers who haven't ordered this week);
- * - fri ("on our way"): customers with a confirmed order still to be delivered.
+ * - fri ("on our way"): customers with a confirmed order still to be delivered. This is a message about their own order,
+ *   so it does not need the marketing opt-in (see planReminder).
  */
 export function audience(
   kind: Kind,

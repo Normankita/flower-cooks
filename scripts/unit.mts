@@ -111,10 +111,12 @@ for (const k of ["wed", "thu", "fri"] as const) {
   const s = smsSegments(m);
   assert.equal(s.encoding, "GSM-7", `${k} must be plain GSM-7 (no emoji/curly quotes): ${m}`);
   assert.ok(s.segments <= 2, `${k} too long: ${s.length} chars`);
-  assert.ok(m.includes("Kujiondoa:"), `${k} must carry the unsubscribe link`);
+  assert.equal(m.includes("Kujiondoa:"), k !== "fri", `${k}: unsubscribe link on marketing texts only`);
 }
 assert.ok(buildMessage("wed", msgOpts).includes("Alhamisi 20:00") && buildMessage("wed", msgOpts).includes("flowercooks.norzah.dev"));
 assert.ok(!buildMessage("fri", msgOpts).includes("Agiza")); // "on our way" has no order link
+assert.ok(buildMessage("fri", { ...msgOpts, name: "Asha" }).startsWith("Flower Cooks: Habari Asha,"));
+assert.equal(smsSegments(buildMessage("fri", { ...msgOpts, name: "Christopher" })).segments, 1);
 assert.deepEqual(smsSegments("a".repeat(160)), { segments: 1, encoding: "GSM-7", length: 160 });
 assert.equal(smsSegments("a".repeat(161)).segments, 2);
 assert.equal(smsSegments("a".repeat(306)).segments, 2);
