@@ -53,6 +53,8 @@ export type Order = {
   created_at: string;
   /** set when this order was created from a customer's standing (weekly) order (migration 0010) */
   standing_id: string | null;
+  /** bumps on every edit (migration 0011); lets an edit from a stale page be refused */
+  version: number;
   delivery_type: "office" | "home";
   delivery_lat: number | null;
   delivery_lng: number | null;

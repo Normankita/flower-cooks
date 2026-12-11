@@ -1,0 +1,10 @@
+# Caddy gets and renews the HTTPS certificate by itself. DOMAIN comes from .env (e.g. flowercooks.norzah.dev).
+{$DOMAIN} {
+	encode zstd gzip
+	reverse_proxy app:3000 {
+		# The app's login lockout trusts x-real-ip first. Overwrite it with the real client address so nobody can
+		# dodge the lockout by sending their own header. (x-forwarded-for is set by Caddy itself.)
+		header_up X-Real-IP {remote_host}
+		flush_interval -1
+	}
+}

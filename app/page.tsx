@@ -1,4 +1,5 @@
 import Link from "next/link";
+import ChannelLink from "@/components/ChannelLink";
 import InstallPrompt from "@/components/InstallPrompt";
 import MyOrders from "@/components/MyOrders";
 import ReviewsCard from "@/components/ReviewsCard";
@@ -101,6 +102,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ l
           smsOptInOffered={smsConfigured()}
         />
       )}
+      <ChannelLink title={t.channelTitle} body={t.channelBody} cta={t.channelCta} />
       <StaffLink label={t.staffLink} />
     </main>
   );

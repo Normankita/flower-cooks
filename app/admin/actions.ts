@@ -8,7 +8,8 @@ import { db } from "@/lib/supabase";
 import { getCurrentCycle } from "@/lib/data";
 import { createOrder, parseOrderForm } from "@/lib/orders";
 import { nextWeekdayEAT, parseEATInput } from "@/lib/time";
-import { strings } from "@/lib/i18n";
+import { fill, strings } from "@/lib/i18n";
+import { editOrder } from "@/lib/order-edit-db";
 import { DbUnavailableError } from "@/lib/db-error";
 import { inTanzania } from "@/lib/geo";
 import { matchSms, normalizeRef, refCandidates, type SmsOrder, type SmsStatus } from "@/lib/sms-match";
@@ -58,6 +59,20 @@ export async function logoutAction() {
 }
 
 /* ---------- orders ---------- */
+/** The cook changes an order (unpaid or payment-reported; a paid one must be un-marked first). Rules live in the DB. */
+export async function editOrderAdmin(fd: FormData): Promise<ActionResult> {
+  await requireAdmin();
+  const t = strings("sw");
+  try {
+    const r = await editOrder(fd, "admin");
+    if (!r.ok) return fail(fill(t[r.code], { n: r.n ?? 0 }));
+    refresh();
+    return { ok: true };
+  } catch {
+    return fail(t.errToast);
+  }
+}
+
 export async function setOrderStatus(fd: FormData): Promise<ActionResult> {
   await requireAdmin();
   const status = str(fd, "status");

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import ChannelLink from "@/components/ChannelLink";
 import CopyValue from "@/components/CopyValue";
 import PayByPhone from "@/components/PayByPhone";
 import QrToggle from "@/components/QrToggle";
@@ -7,14 +8,16 @@ import StaffLink from "@/components/StaffLink";
 import SuccessMark from "@/components/SuccessMark";
 import ToastForm from "@/components/ToastForm";
 import { payByPhoneEnabled } from "@/lib/azampay";
-import { getCycle, getOrder } from "@/lib/data";
+import EditOrder from "@/components/EditOrder";
+import { getCycle, getMenu, getOffices, getOrder } from "@/lib/data";
+import { canCustomerEdit, editItems } from "@/lib/order-edit";
 import { fill, getLang, strings } from "@/lib/i18n";
 import { detectNetwork } from "@/lib/mobile-network";
 import { activePending, ageMs, getOrderPayments } from "@/lib/payments-db";
 import { displayPhone } from "@/lib/phone";
 import { tzs } from "@/lib/time";
 import { getStandingForCustomer } from "@/lib/standing-db";
-import { cancelOrder, makeStandingOrder, reportPayment } from "@/app/actions";
+import { cancelOrder, editOrderCustomer, makeStandingOrder, reportPayment } from "@/app/actions";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60; // the pay-by-phone action waits on AzamPay, which can take ~30 s
@@ -58,6 +61,24 @@ export default async function OrderPage({
       else if (pays[0]) lastStatus = pays[0].status === "failed" ? "failed" : pays[0].status === "success" ? null : "expired";
     } catch (e) {
       console.error("order page: payments unavailable, using manual flow:", e instanceof Error ? e.message : e);
+    }
+  }
+
+  // Editing: the customer may change an untouched order before the cutoff; anything else is "call us".
+  // The payment check is read directly (not only when pay-by-phone is on) so a prompt in flight always blocks it.
+  const callToEdit = (order.status === "confirmed" || order.status === "late_request") && order.payment_status !== "paid";
+  let editable = false;
+  let editData: { items: { id: string; name: string; price: number }[]; initialQty: Record<string, number>; offices: { id: string; name: string }[] } | null = null;
+  if (order.status === "confirmed" && order.payment_status === "unpaid" && beforeCutoff) {
+    try {
+      const inFlight = payByPhoneEnabled() ? !!activePending(await getOrderPayments(order.id)) : false;
+      editable = canCustomerEdit({ status: order.status, payment_status: order.payment_status, beforeCutoff, paymentInFlight: inFlight });
+      if (editable) {
+        const [menu, offices] = await Promise.all([getMenu(false), getOffices()]);
+        editData = { ...editItems(order.order_lines, menu), offices };
+      }
+    } catch {
+      editable = false; // if anything can't be read, fall back to "call us" rather than showing a form that may fail
     }
   }
 
@@ -218,12 +239,39 @@ export default async function OrderPage({
         <Link className="btn-ghost" href={`/?lang=${lang}`}>{t.another}</Link>
       </section>
 
+      {editable && editData && (
+        <EditOrder
+          action={editOrderCustomer}
+          orderId={order.id}
+          version={order.version}
+          lang={lang}
+          items={editData.items}
+          initialQty={editData.initialQty}
+          offices={order.delivery_type === "home" ? null : editData.offices}
+          officeId={order.offices?.id ?? null}
+          note={order.delivery_note}
+          notes={order.notes}
+          noteRequired={order.delivery_type === "home"}
+          labels={{
+            open: t.editOrder, save: t.editSave, saved: t.editSaved, close: t.editClose, total: t.editNewTotal,
+            office: t.editOffice, note: t.editNote, notes: t.editNotes, error: t.errToast,
+          }}
+        />
+      )}
+      {!editable && callToEdit && wa && (
+        <p className="text-sm text-stone-600">
+          {t.editCallUs}{" "}
+          <a className="font-semibold text-orange-700 underline" href={`tel:+${wa.replace(/\D/g, "")}`}>{t.editCallBtn}</a>
+        </p>
+      )}
+
       {canCancel && (
         <ToastForm action={cancelOrder} success={t.cancelled} errorText={t.errToast}>
           {hidden}
           <SubmitButton className="btn-red">{t.cancelOrder}</SubmitButton>
         </ToastForm>
       )}
+      <ChannelLink title={t.channelTitle} body={t.channelBody} cta={t.channelCta} />
       <StaffLink label={t.staffLink} />
     </main>
   );

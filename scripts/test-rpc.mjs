@@ -175,3 +175,124 @@ const rv = await one(`insert into reviews (order_id, rating, comment) values ($1
 assert.equal(rv.hidden, false);
 
 console.log('create_order_atomic: all checks passed');
+
+// =====================================================================================================
+// update_order_atomic (migration 0011): editing a placed order
+// =====================================================================================================
+const item2 = (await one(`insert into menu_items (name, price) values ('Kuku', 9000) returning id`)).id;
+const ecyc = (await one(
+  `insert into cycles (title, closes_at, delivery_at, capacity) values ('E', now() + interval '1 day', now() + interval '2 days', 6) returning id`,
+)).id;
+let en = 0;
+const mk = async (qty, { cycle = ecyc, mode = 'admin', home = false, status = 'confirmed', pay = 'unpaid' } = {}) => {
+  en++;
+  const r = (await one(
+    `select create_order_atomic($1::uuid, $2, $3::jsonb, $4::jsonb, $5::jsonb) as r`,
+    [
+      cycle,
+      mode,
+      JSON.stringify({ phone: `2557100000${String(en).padStart(2, '0')}`, name: 'Edit Test', office_id: home ? null : office, sms_opt_in: false }),
+      JSON.stringify({ office_id: home ? null : office, delivery_type: home ? 'home' : 'office', delivery_note: 'desk 4', status, payment_method: 'lipa', total: qty * 8000 }),
+      JSON.stringify([{ item_id: item, qty, unit_price: 8000 }]),
+    ],
+  )).r;
+  assert.ok(r.ok, 'seed order');
+  if (pay !== 'unpaid') await db.query(`update orders set payment_status=$2 where id=$1`, [r.id, pay]);
+  return r.id;
+};
+const edit = async (id, actor, version, fields, lines) =>
+  (await one(`select update_order_atomic($1::uuid, $2, $3::int, $4::jsonb, $5::jsonb) as r`, [id, actor, version, JSON.stringify(fields), JSON.stringify(lines)])).r;
+const L = (it, qty, price) => ({ item_id: it, qty, unit_price: price });
+const row = (id) => one(`select total, version, office_id, delivery_note, notes, edited_at from orders where id=$1`, [id]);
+const qtyOf = (id) => count(`select coalesce(sum(qty),0) n from order_lines where order_id=$1`, [id]);
+
+// happy path: more portions + a second item; total recomputed in the DB; version bumped; history written
+let eo = await mk(2);
+let er = await edit(eo, 'customer', 0, { notes: 'no spice' }, [L(item, 3, 8000), L(item2, 1, 9000)]);
+assert.deepEqual([er.ok, er.total, er.version], [true, 3 * 8000 + 9000, 1]);
+let e = await row(eo);
+assert.deepEqual([e.total, e.version, e.notes], [33000, 1, 'no spice']);
+assert.ok(e.edited_at);
+assert.equal(await qtyOf(eo), 4);
+assert.equal(e.delivery_note, 'desk 4', 'fields that are not sent stay as they were');
+const hist = await one(`select actor, before, after from order_edits where order_id=$1`, [eo]);
+assert.equal(hist.actor, 'customer');
+assert.equal(hist.before.total, 16000);
+assert.equal(hist.after.total, 33000);
+
+// stale form (version already moved on) is refused and changes nothing
+er = await edit(eo, 'customer', 0, {}, [L(item, 1, 8000)]);
+assert.deepEqual([er.ok, er.code], [false, 'errStale']);
+assert.equal(await qtyOf(eo), 4);
+
+// existing lines keep the price the app sends (the app keeps the original price); the DB just sums
+er = await edit(eo, 'customer', 1, {}, [L(item, 2, 7000)]);
+assert.equal(er.total, 14000);
+
+// reducing always works; empty / zero-qty lists are refused
+assert.equal((await edit(eo, 'customer', 2, {}, [])).code, 'errItems');
+assert.equal((await edit(eo, 'customer', 2, {}, [L(item, 0, 8000)])).code, 'errItems');
+assert.equal((await row(eo)).version, 2, 'refused edits do not bump the version');
+
+// capacity: cycle holds 6. eo has 2 now; fill 3 more elsewhere (5 taken) → at most +1 for a customer
+await mk(3);
+assert.equal(await count(`select coalesce(sum(ol.qty),0) n from order_lines ol join orders o on o.id=ol.order_id where o.cycle_id=$1 and o.status in ('confirmed','delivered')`, [ecyc]), 5);
+er = await edit(eo, 'customer', 2, {}, [L(item, 4, 8000)]);
+assert.deepEqual([er.ok, er.code, er.left], [false, 'errCapacity', 1], 'asked +2, only +1 fits');
+assert.equal(await qtyOf(eo), 2, 'a refused edit changes nothing');
+assert.equal((await edit(eo, 'customer', 2, {}, [L(item, 3, 8000)])).ok, true, '+1 fits exactly');
+// the cook may overbook, and a customer can still reduce even when the cycle is over capacity
+er = await edit(eo, 'admin', 3, {}, [L(item, 5, 8000)]);
+assert.equal(er.ok, true, 'admin override');
+assert.equal((await edit(eo, 'customer', 4, {}, [L(item, 4, 8000)])).ok, true, 'reducing is always allowed');
+
+// money: paid / reported / payment in flight
+const paid = await mk(1, { pay: 'paid' });
+assert.equal((await edit(paid, 'customer', 0, {}, [L(item, 2, 8000)])).code, 'errPaid');
+assert.equal((await edit(paid, 'admin', 0, {}, [L(item, 2, 8000)])).code, 'errPaid', 'the cook must un-mark paid first');
+await db.query(`update orders set payment_status='unpaid' where id=$1`, [paid]);
+assert.equal((await edit(paid, 'admin', 0, {}, [L(item, 2, 8000)])).ok, true, 'editable after un-marking paid');
+const reported = await mk(1, { pay: 'reported' });
+assert.equal((await edit(reported, 'customer', 0, {}, [L(item, 2, 8000)])).code, 'errPaid', 'customer: reported is locked');
+assert.equal((await edit(reported, 'admin', 0, {}, [L(item, 2, 8000)])).ok, true, 'cook may edit a reported order');
+const inflight = await mk(1);
+await db.query(`insert into payments (order_id, provider, external_id, phone, amount, status) values ($1,'azampay',$2,'255712000000',8000,'pending')`, [inflight, 'ext-' + inflight]);
+assert.equal((await edit(inflight, 'customer', 0, {}, [L(item, 2, 8000)])).code, 'errPayPending');
+assert.equal((await edit(inflight, 'admin', 0, {}, [L(item, 2, 8000)])).code, 'errPayPending', 'also blocks the cook: the callback checks the exact amount');
+await db.query(`update payments set status='failed' where order_id=$1`, [inflight]);
+assert.equal((await edit(inflight, 'customer', 0, { notes: 'ok now' }, [L(item, 1, 8000)])).ok, true, 'free again once the attempt failed');
+
+// state: delivered / cancelled / declined are final; after the cutoff only the cook (and not for late requests of customers)
+const dlv = await mk(1);
+await db.query(`update orders set status='delivered' where id=$1`, [dlv]);
+assert.equal((await edit(dlv, 'admin', 0, {}, [L(item, 2, 8000)])).code, 'errLocked');
+const canc = await mk(1);
+await db.query(`update orders set status='cancelled' where id=$1`, [canc]);
+assert.equal((await edit(canc, 'customer', 0, {}, [L(item, 2, 8000)])).code, 'errLocked');
+const closed = (await one(`insert into cycles (title, closes_at, delivery_at, capacity) values ('C', now() - interval '1 hour', now() + interval '1 day', 6) returning id`)).id;
+const late = await mk(1, { cycle: closed, mode: 'late', status: 'late_request' });
+assert.equal((await edit(late, 'customer', 0, {}, [L(item, 2, 8000)])).code, 'errLocked', 'customers cannot edit after the cutoff');
+assert.equal((await edit(late, 'admin', 0, {}, [L(item, 2, 8000)])).ok, true, 'the cook can');
+const afterCut = await mk(1, { cycle: closed, mode: 'admin' });
+assert.equal((await edit(afterCut, 'customer', 0, {}, [L(item, 2, 8000)])).code, 'errLocked');
+assert.equal((await edit(afterCut, 'admin', 0, {}, [L(item, 2, 8000)])).ok, true);
+
+// fields: office can change; home orders keep no office and need a real landmark
+const office2b = (await one(`select id from offices order by sort offset 1 limit 1`)).id;
+const od = await mk(1);
+assert.equal((await edit(od, 'customer', 0, { office_id: office2b, delivery_note: 'floor 2' }, [L(item, 1, 8000)])).ok, true);
+e = await row(od);
+assert.deepEqual([e.office_id, e.delivery_note], [office2b, 'floor 2']);
+const home = await mk(1, { home: true });
+assert.equal((await edit(home, 'customer', 0, { office_id: office2b, delivery_note: 'ab' }, [L(item, 1, 8000)])).code, 'errLandmark');
+er = await edit(home, 'customer', 0, { office_id: office2b, delivery_note: 'blue gate near the mosque' }, [L(item, 1, 8000)]);
+assert.equal(er.ok, true);
+e = await row(home);
+assert.equal(e.office_id, null, 'a home order never gains an office');
+assert.equal(e.delivery_note, 'blue gate near the mosque');
+
+// unknown order; the function is not callable with a bad actor
+assert.equal((await edit(crypto.randomUUID(), 'admin', 0, {}, [L(item, 1, 8000)])).code, 'errNotFound');
+await assert.rejects(edit(od, 'someone', 1, {}, [L(item, 1, 8000)]), /bad actor/);
+
+console.log('update_order_atomic: all checks passed');

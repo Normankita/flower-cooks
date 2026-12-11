@@ -12,12 +12,15 @@ export default function ToastForm({
   success,
   errorText = "Imeshindikana. Jaribu tena.",
   className,
+  onDone,
   children,
 }: {
   action: (fd: FormData) => Promise<ActionResult>;
   success?: string;
   errorText?: string;
   className?: string;
+  /** called after a successful action (e.g. to close a panel) */
+  onDone?: () => void;
   children: React.ReactNode;
 }) {
   const { toast } = useToast();
@@ -29,6 +32,7 @@ export default function ToastForm({
           const r = await action(fd);
           if (r.ok) {
             if (success) toast(success, "success");
+            onDone?.();
           } else {
             toast(r.error ?? errorText, "error");
           }

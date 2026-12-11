@@ -5,6 +5,7 @@ import { db } from "@/lib/supabase";
 import { createStandingFromOrder, getStandingByToken, setStandingActive, skipWeek, unskipWeek } from "@/lib/standing-db";
 import { cycleMode, getCurrentCycle, getCycle, getOrder } from "@/lib/data";
 import { createOrder, parseOrderForm } from "@/lib/orders";
+import { editOrder } from "@/lib/order-edit-db";
 import { fill, getLang, strings } from "@/lib/i18n";
 import { DbUnavailableError } from "@/lib/db-error";
 import { fail, OK, type ActionResult } from "@/lib/result";
@@ -86,6 +87,23 @@ export async function cancelOrder(fd: FormData): Promise<ActionResult> {
   }
   revalidatePath(`/order/${id}`);
   return OK;
+}
+
+/**
+ * The customer changes their own order (portions, office, notes) before the cutoff. The order link is the credential,
+ * like cancelling. Everything that matters (cutoff, payment state, capacity, concurrent edits) is re-checked inside
+ * the database function, so a stale page can never slip a change through.
+ */
+export async function editOrderCustomer(fd: FormData): Promise<ActionResult> {
+  const t = strings(getLang(String(fd.get("lang") ?? "sw")));
+  try {
+    const r = await editOrder(fd, "customer");
+    if (!r.ok) return fail(fill(t[r.code], { n: r.n ?? 0 }));
+    revalidatePath(`/order/${r.orderId}`);
+    return OK;
+  } catch {
+    return fail(t.errToast);
+  }
 }
 
 export async function submitReview(fd: FormData): Promise<ActionResult> {

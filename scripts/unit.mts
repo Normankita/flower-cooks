@@ -6,6 +6,8 @@ import { cycleMode } from "../lib/cycle.ts";
 import { isNetworkMessage, RETRY_DELAYS_S } from "../lib/db-error.ts";
 import { normalizeSupabaseUrl } from "../lib/supabase-url.ts";
 import { csvCell, toCsv } from "../lib/csv.ts";
+import { channelUrl } from "../lib/channel.ts";
+import { buildEditLines, canCustomerEdit, editItems, parseEditForm } from "../lib/order-edit.ts";
 import { resolveTheme } from "../lib/theme.ts";
 import { lockState } from "../lib/lockout.ts";
 import { detectNetwork } from "../lib/mobile-network.ts";
@@ -340,4 +342,60 @@ assert.equal(isNetworkMessage('duplicate key value violates unique constraint "o
 assert.equal(isNetworkMessage('Invalid path specified in request URL'), false);
 assert.equal(isNetworkMessage(null), false);
 assert.ok(RETRY_DELAYS_S.length >= 3 && RETRY_DELAYS_S.every((d, i) => i === 0 || d >= RETRY_DELAYS_S[i - 1]));
+// WhatsApp channel link: only real https channel links, normalised; anything else is hidden
+assert.equal(channelUrl(""), null);
+assert.equal(channelUrl(undefined), null);
+assert.equal(channelUrl("https://whatsapp.com/channel/0029VaAbCdEf12345"), "https://whatsapp.com/channel/0029VaAbCdEf12345");
+assert.equal(channelUrl(' "https://www.whatsapp.com/channel/0029VaAbCdEf12345/" '), "https://whatsapp.com/channel/0029VaAbCdEf12345");
+assert.equal(channelUrl("http://whatsapp.com/channel/0029VaAbCdEf12345"), null);
+assert.equal(channelUrl("https://evil.example/channel/0029VaAbCdEf12345"), null);
+assert.equal(channelUrl("https://whatsapp.com.evil.example/channel/0029VaAbCdEf12345"), null);
+assert.equal(channelUrl("https://whatsapp.com/send?phone=255712345678"), null);
+assert.equal(channelUrl("javascript:alert(1)"), null);
+
+// Order editing: parsing, pricing rules, eligibility
+{
+  const ID = "11111111-1111-4111-8111-111111111111";
+  const A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const form = (o: Record<string, string>) => { const fd = new FormData(); for (const [k, v] of Object.entries(o)) fd.set(k, v); return fd; };
+  const ok = parseEditForm(form({ order_id: ID, version: "2", [`qty_${A}`]: "3", [`qty_${B}`]: "0", delivery_note: " Ghorofa 2 " }));
+  assert.ok(ok.ok && ok.value.version === 2 && ok.value.wanted.length === 1 && ok.value.wanted[0].qty === 3);
+  assert.ok(ok.ok && ok.value.fields.delivery_note === "Ghorofa 2" && !("office_id" in ok.value.fields) && !("notes" in ok.value.fields));
+  const capped = parseEditForm(form({ order_id: ID, version: "0", [`qty_${A}`]: "99" }));
+  assert.ok(capped.ok && capped.value.wanted[0].qty === 20);
+  assert.deepEqual(parseEditForm(form({ order_id: ID, version: "0", [`qty_${A}`]: "20", [`qty_${B}`]: "11" })), { ok: false, code: "errTooMany" });
+  assert.deepEqual(parseEditForm(form({ order_id: ID, version: "0", [`qty_${A}`]: "0" })), { ok: false, code: "errItems" });
+  assert.deepEqual(parseEditForm(form({ order_id: "nope", version: "0", [`qty_${A}`]: "1" })), { ok: false, code: "errGeneric" });
+  assert.deepEqual(parseEditForm(form({ order_id: ID, version: "-1", [`qty_${A}`]: "1" })), { ok: false, code: "errGeneric" });
+  assert.deepEqual(parseEditForm(form({ order_id: ID, version: "0", office_id: "x", [`qty_${A}`]: "1" })), { ok: false, code: "errGeneric" });
+  const emptyOffice = parseEditForm(form({ order_id: ID, version: "0", office_id: "", [`qty_${A}`]: "1" }));
+  assert.ok(emptyOffice.ok && emptyOffice.value.fields.office_id === null);
+
+  const menu = [{ id: A, price: 9000, active: true }, { id: B, price: 5000, active: false }];
+  const have = [{ item_id: A, qty: 2, unit_price: 8000 }, { item_id: B, qty: 1, unit_price: 5000 }];
+  // existing lines keep their price; inactive items can be kept or reduced but not increased
+  assert.deepEqual(buildEditLines(have, menu, [{ itemId: A, qty: 3 }, { itemId: B, qty: 1 }]), { ok: true, lines: [{ item_id: A, qty: 3, unit_price: 8000 }, { item_id: B, qty: 1, unit_price: 5000 }] });
+  assert.deepEqual(buildEditLines(have, menu, [{ itemId: B, qty: 2 }]), { ok: false, code: "errItems" });
+  // a new item uses today's price; unknown / inactive new items are refused
+  assert.deepEqual(buildEditLines([have[1]], menu, [{ itemId: A, qty: 1 }]), { ok: true, lines: [{ item_id: A, qty: 1, unit_price: 9000 }] });
+  assert.deepEqual(buildEditLines([have[0]], menu, [{ itemId: B, qty: 1 }]), { ok: false, code: "errItems" });
+  assert.deepEqual(buildEditLines(have, menu, [{ itemId: "zzz", qty: 1 }]), { ok: false, code: "errItems" });
+
+  const rows = editItems(
+    [{ item_id: A, qty: 2, unit_price: 8000, menu_items: { name: "Kuku" } }, { item_id: B, qty: 1, unit_price: 5000, menu_items: { name: "Ng'ombe" } }],
+    [{ id: A, name: "Kuku", price: 9000, active: true }],
+  );
+  assert.deepEqual(rows.items.map((i) => [i.id, i.price]), [[A, 8000], [B, 5000]]);
+  assert.deepEqual(rows.initialQty, { [A]: 2, [B]: 1 });
+
+  const base = { status: "confirmed", payment_status: "unpaid", beforeCutoff: true, paymentInFlight: false };
+  assert.equal(canCustomerEdit(base), true);
+  assert.equal(canCustomerEdit({ ...base, payment_status: "reported" }), false);
+  assert.equal(canCustomerEdit({ ...base, payment_status: "paid" }), false);
+  assert.equal(canCustomerEdit({ ...base, beforeCutoff: false }), false);
+  assert.equal(canCustomerEdit({ ...base, paymentInFlight: true }), false);
+  assert.equal(canCustomerEdit({ ...base, status: "late_request" }), false);
+}
+
 console.log("all unit checks passed");
