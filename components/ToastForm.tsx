@@ -13,6 +13,7 @@ export default function ToastForm({
   errorText = "Imeshindikana. Jaribu tena.",
   className,
   onDone,
+  confirmText,
   children,
 }: {
   action: (fd: FormData) => Promise<ActionResult>;
@@ -21,6 +22,8 @@ export default function ToastForm({
   className?: string;
   /** called after a successful action (e.g. to close a panel) */
   onDone?: () => void;
+  /** ask "OK / Cancel" before running the action */
+  confirmText?: string;
   children: React.ReactNode;
 }) {
   const { toast } = useToast();
@@ -28,6 +31,7 @@ export default function ToastForm({
     <form
       className={className}
       action={async (fd) => {
+        if (confirmText && !window.confirm(confirmText)) return;
         try {
           const r = await action(fd);
           if (r.ok) {

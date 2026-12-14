@@ -10,6 +10,7 @@ import { createOrder, parseOrderForm } from "@/lib/orders";
 import { nextWeekdayEAT, parseEATInput } from "@/lib/time";
 import { fill, strings } from "@/lib/i18n";
 import { editOrder } from "@/lib/order-edit-db";
+import { notifyLateDecision } from "@/lib/late-db";
 import { DbUnavailableError } from "@/lib/db-error";
 import { inTanzania } from "@/lib/geo";
 import { matchSms, normalizeRef, refCandidates, type SmsOrder, type SmsStatus } from "@/lib/sms-match";
@@ -17,7 +18,7 @@ import { markWhatsApp, runReminder, type RunSummary } from "@/lib/reminders-db";
 import { materializeStanding, type MaterializeSummary } from "@/lib/standing-db";
 import type { Cycle } from "@/lib/types";
 import type { Kind } from "@/lib/reminders";
-import { fail, fromDb, type ActionResult } from "@/lib/result";
+import { fail, fromDb, OK, type ActionResult } from "@/lib/result";
 
 type FormState = { error?: string; retry?: boolean; redirectTo?: string };
 const refresh = () => revalidatePath("/admin", "layout");
@@ -76,13 +77,26 @@ export async function editOrderAdmin(fd: FormData): Promise<ActionResult> {
 export async function setOrderStatus(fd: FormData): Promise<ActionResult> {
   await requireAdmin();
   const status = str(fd, "status");
+  const id = str(fd, "order_id");
   if (!["confirmed", "declined", "cancelled", "delivered"].includes(status)) return fail("Hali si sahihi.");
   const patch: Record<string, unknown> = { status };
   if (status === "delivered") patch.delivered_at = new Date().toISOString();
-  const { error } = await db().from("orders").update(patch).eq("id", str(fd, "order_id"));
-  return finish(error);
-}
 
+  // Answering a late request: the status change is conditional (only while it is still a late request), so a double tap
+  // or two devices can't flip it twice, and the customer is told by SMS exactly once.
+  const answering = status === "confirmed" || status === "declined";
+  let query = db().from("orders").update(patch).eq("id", id);
+  if (answering) query = query.eq("status", "late_request");
+  const { data, error } = await query.select("id");
+  if (error) return finish(error);
+  refresh();
+  if (answering && data && data.length > 0) {
+    const r = await notifyLateDecision(id, status === "confirmed" ? "ok" : "no");
+    if (r === "failed" || r === "no-sms") return fail("Imehifadhiwa, lakini SMS kwa mteja haikutumwa. Tafadhali mjulishe mwenyewe.");
+    return OK;
+  }
+  return OK;
+}
 export async function setPayment(fd: FormData): Promise<ActionResult> {
   await requireAdmin();
   const paid = str(fd, "paid") === "1";

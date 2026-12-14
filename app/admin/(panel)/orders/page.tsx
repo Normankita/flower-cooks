@@ -29,15 +29,15 @@ const payBadge: Record<string, [string, string]> = {
 };
 
 const statusToast: Record<string, string> = {
-  confirmed: "Oda imekubaliwa ✓",
-  declined: "Oda imekataliwa",
+  confirmed: "Oda imekubaliwa ✓ (mteja ametumiwa SMS)",
+  declined: "Oda imekataliwa (mteja ametumiwa SMS)",
   delivered: "Imewekwa kuwa imeletwa ✓",
   cancelled: "Oda imeghairiwa",
 };
 
-function StatusBtn({ id, status, label, cls }: { id: string; status: string; label: string; cls: string }) {
+function StatusBtn({ id, status, label, cls, confirmText }: { id: string; status: string; label: string; cls: string; confirmText?: string }) {
   return (
-    <ToastForm action={setOrderStatus} success={statusToast[status]}>
+    <ToastForm action={setOrderStatus} success={statusToast[status]} confirmText={confirmText}>
       <input type="hidden" name="order_id" value={id} />
       <input type="hidden" name="status" value={status} />
       <SubmitButton className={cls}>{label}</SubmitButton>
@@ -45,9 +45,10 @@ function StatusBtn({ id, status, label, cls }: { id: string; status: string; lab
   );
 }
 
-type Ctx = { menu: MenuItem[]; offices: Office[] };
+type Ctx = { menu: MenuItem[]; offices: Office[]; left: number };
 
-function Row({ o, kitchen, lipa, menu, offices }: { o: Order; kitchen: LatLng | null; lipa: string | null } & Ctx) {
+function Row({ o, kitchen, lipa, menu, offices, left }: { o: Order; kitchen: LatLng | null; lipa: string | null } & Ctx) {
+  const qty = o.order_lines.reduce((s, l) => s + l.qty, 0);
   const [sl, sc] = statusBadge[o.status];
   const [pl, pc] = payBadge[o.payment_status];
   const dead = o.status === "declined" || o.status === "cancelled";
@@ -114,8 +115,14 @@ function Row({ o, kitchen, lipa, menu, offices }: { o: Order; kitchen: LatLng | 
         <div className="flex flex-wrap gap-2 pt-1">
           {o.status === "late_request" && (
             <>
-              <StatusBtn id={o.id} status="confirmed" label="Kubali" cls="btn-green" />
-              <StatusBtn id={o.id} status="declined" label="Kataa" cls="btn-red" />
+              <StatusBtn
+                id={o.id}
+                status="confirmed"
+                label="Kubali"
+                cls="btn-green"
+                confirmText={`Mteja atatumiwa SMS kuwa ombi limekubaliwa.${qty > left ? ` Umebakiza biriani ${Math.max(left, 0)} tu, ombi hili ni ${qty}. Kubali hata hivyo?` : " Endelea?"}`}
+              />
+              <StatusBtn id={o.id} status="declined" label="Kataa" cls="btn-red" confirmText="Mteja atatumiwa SMS ya heshima kuwa hatuwezi kupokea ombi lake. Endelea?" />
             </>
           )}
           {o.status === "confirmed" && <StatusBtn id={o.id} status="delivered" label="Imeletwa" cls="btn-green" />}
@@ -143,7 +150,8 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
   const cycle = await selectCycle((await searchParams).c);
   if (!cycle) return <p className="card">Hakuna mzunguko.</p>;
   const [orders, cycles, menu, offices] = await Promise.all([getOrders(cycle.id), getRecentCycles(), getMenu(false), getOffices()]);
-  const ctx = { menu, offices };
+  const taken = orders.filter((o) => o.status === "confirmed" || o.status === "delivered").reduce((s, o) => s + o.order_lines.reduce((x, l) => x + l.qty, 0), 0);
+  const ctx = { menu, offices, left: cycle.capacity - taken };
   const kitchen: LatLng | null =
     cycle.kitchen_lat != null && cycle.kitchen_lng != null ? { lat: Number(cycle.kitchen_lat), lng: Number(cycle.kitchen_lng) } : null;
   const late = orders.filter((o) => o.status === "late_request");

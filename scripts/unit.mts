@@ -7,6 +7,7 @@ import { isNetworkMessage, RETRY_DELAYS_S } from "../lib/db-error.ts";
 import { normalizeSupabaseUrl } from "../lib/supabase-url.ts";
 import { csvCell, toCsv } from "../lib/csv.ts";
 import { channelUrl } from "../lib/channel.ts";
+import { ALERT_GAP_MS, cookAlertText, deliveryWhen, lateAcceptedText, lateDeclinedText, shouldAlertCook, swahiliClock } from "../lib/late.ts";
 import { buildEditLines, canCustomerEdit, editItems, parseEditForm } from "../lib/order-edit.ts";
 import { resolveTheme } from "../lib/theme.ts";
 import { lockState } from "../lib/lockout.ts";
@@ -398,6 +399,38 @@ assert.equal(channelUrl("javascript:alert(1)"), null);
   assert.equal(canCustomerEdit({ ...base, beforeCutoff: false }), false);
   assert.equal(canCustomerEdit({ ...base, paymentInFlight: true }), false);
   assert.equal(canCustomerEdit({ ...base, status: "late_request" }), false);
+}
+
+// Late requests: Swahili clock, relative delivery wording, texts, cook-alert throttle
+{
+  assert.equal(swahiliClock(13), "saa 7 mchana");
+  assert.equal(swahiliClock(12), "saa 6 mchana");
+  assert.equal(swahiliClock(8, 30), "saa 2:30 asubuhi");
+  assert.equal(swahiliClock(18), "saa 12 jioni");
+  assert.equal(swahiliClock(20), "saa 2 usiku");
+  assert.equal(swahiliClock(0), "saa 6 usiku");
+  assert.equal(swahiliClock(6), "saa 12 asubuhi");
+  const delivery = "2026-11-13T10:00:00Z"; // Friday 13:00 EAT
+  assert.equal(deliveryWhen(delivery, new Date("2026-11-13T05:00:00Z")), "leo saa 7 mchana"); // Friday 08:00 EAT
+  assert.equal(deliveryWhen(delivery, new Date("2026-11-12T18:00:00Z")), "kesho saa 7 mchana"); // Thursday 21:00 EAT
+  assert.equal(deliveryWhen(delivery, new Date("2026-11-12T21:30:00Z")), "leo saa 7 mchana"); // Friday 00:30 EAT is already "today"
+  assert.equal(deliveryWhen(delivery, new Date("2026-11-11T09:00:00Z")), "Ijumaa saa 7 mchana"); // Wednesday
+  assert.equal(deliveryWhen(delivery, new Date("2026-11-13T11:00:00Z")), "hivi karibuni"); // already past
+  const ok = lateAcceptedText({ brand: "Flower Cooks", name: "Asha", when: "kesho saa 7 mchana" });
+  const no = lateDeclinedText({ brand: "Flower Cooks", name: "Asha" });
+  for (const m of [ok, no]) {
+    assert.equal(smsSegments(m).encoding, "GSM-7", m);
+    assert.ok(smsSegments(m).segments <= 2, `too long: ${smsSegments(m).length}`);
+    assert.ok(m.startsWith("Flower Cooks: Habari Asha"));
+  }
+  assert.ok(ok.includes("kesho saa 7 mchana") && !ok.includes("Ijumaa"));
+  const alert = cookAlertText({ brand: "Flower Cooks", name: "Asha", portions: 2, pending: 3, url: "https://x.test/admin/orders" });
+  assert.ok(alert.includes("Yanayosubiri: 3") && alert.includes("https://x.test/admin/orders"));
+  assert.ok(!cookAlertText({ brand: "B", name: "A", portions: 1, pending: 1, url: "u" }).includes("Yanayosubiri"));
+  const now = Date.parse("2026-11-12T12:00:00Z");
+  assert.equal(shouldAlertCook([], now), true); // the first request: always alert
+  assert.equal(shouldAlertCook([new Date(now - 5 * 60_000).toISOString()], now), false); // alerted 5 min ago
+  assert.equal(shouldAlertCook([new Date(now - ALERT_GAP_MS - 1000).toISOString()], now), true); // older waiting request: remind again
 }
 
 console.log("all unit checks passed");

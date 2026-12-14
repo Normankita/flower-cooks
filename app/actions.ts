@@ -1,6 +1,8 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
+import { alertCookOfLateRequest } from "@/lib/late-db";
 import { db } from "@/lib/supabase";
 import { createStandingFromOrder, getStandingByToken, setStandingActive, skipWeek, unskipWeek } from "@/lib/standing-db";
 import { cycleMode, getCurrentCycle, getCycle, getOrder } from "@/lib/data";
@@ -29,9 +31,11 @@ export async function placeOrder(_: FormState, fd: FormData): Promise<FormState>
   if (!parsed.ok) return { error: t[parsed.code] };
 
   let res;
+  let late = false;
   try {
     const cycle = await getCycle(String(fd.get("cycle_id") ?? ""));
     const mode = cycleMode(cycle);
+    late = mode === "late";
     if (!cycle || (mode !== "open" && mode !== "late")) return { error: t.manuallyClosed };
     res = await createOrder(cycle, parsed.value, mode);
   } catch (e) {
@@ -40,6 +44,11 @@ export async function placeOrder(_: FormState, fd: FormData): Promise<FormState>
   }
   if (!res.ok) return { error: fill(t[res.code], { n: res.n ?? 0 }), retry: res.code === "errNetwork" };
 
+  // A late request: tell the cook by SMS (after the response, so the customer is never kept waiting or failed by it).
+  if (late) {
+    const id = res.id;
+    after(() => alertCookOfLateRequest(id));
+  }
   return { redirectTo: `/order/${res.id}?lang=${lang}` };
 }
 
