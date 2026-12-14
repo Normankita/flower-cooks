@@ -1,4 +1,4 @@
-// Proves create_order_atomic really serialises concurrent orders, on the REAL database (needs migration 0009 applied).
+// Proves create_order_atomic and update_order_atomic really serialise concurrent orders/edits, on the REAL database\n// (needs migrations 0009 and 0011 applied).
 // It creates TEMPORARY cycles named "ZZ-CONCURRENCY-TEST", fires many orders AT THE SAME INSTANT, checks that capacity /
 // home limits / idempotency hold, then deletes everything it created (cycles cascade to orders + lines; test customers
 // use phones 2557009990xx). Run:  node scripts/concurrency-live.mjs
@@ -87,6 +87,46 @@ try {
   const rowsC = (await api(`orders?select=id&idempotency_key=eq.${key}`)).body?.length;
   check('C: 8 simultaneous retries with one key → all succeed with the SAME order', resC.every((r) => r?.ok) && ids.size === 1, `distinct ids=${ids.size}`);
   check('C: exactly one order row for the key', rowsC === 1, `rows=${rowsC}`);
+
+  // ---- Edit helpers (migration 0011)
+  const edit = (order, version, qty, actor = 'customer') =>
+    api('rpc/update_order_atomic', {
+      method: 'POST',
+      body: JSON.stringify({
+        p_order: order, p_actor: actor, p_expected_version: version, p_fields: {},
+        p_lines: [{ item_id: item.id, qty, unit_price: item.price }],
+      }),
+    }).then((r) => (r.status === 404 || r.status === 400 ? { fatal: r.raw } : r.body));
+  const portions = async (cycle) =>
+    (await api(`order_lines?select=qty,orders!inner(cycle_id,status)&orders.cycle_id=eq.${cycle}&orders.status=eq.confirmed`)).body?.reduce((s, x) => s + x.qty, 0);
+
+  // ---- Round D: capacity 6, three orders of 1; three customers each try to raise theirs to 3 AT THE SAME TIME,
+  //      while 5 brand-new orders also arrive. Whatever interleaving happens, never more than 6 portions.
+  const D = await mkCycle(6, null);
+  const base3 = await Promise.all([call(D), call(D), call(D)]);
+  if (base3.some((r) => !r?.ok)) throw new Error('round D setup failed: ' + JSON.stringify(base3));
+  const mixed = await Promise.all([
+    ...base3.map((r) => edit(r.id, 0, 3)),
+    ...Array.from({ length: 5 }, () => call(D)),
+  ]);
+  if (mixed.some((r) => r?.fatal)) throw new Error('update_order_atomic not available (is migration 0011 applied?): ' + mixed.find((r) => r?.fatal).fatal);
+  const takenD = await portions(D);
+  check('D: edits racing with new orders never exceed capacity 6', takenD <= 6, `taken=${takenD}`);
+  check('D: the cycle ends exactly full (nothing wasted, nothing oversold)', takenD === 6, `taken=${takenD}`);
+  check('D: every refused edit/order said errCapacity', mixed.filter((r) => !r?.ok).every((r) => r?.code === 'errCapacity'), JSON.stringify(mixed.filter((r) => !r?.ok).map((r) => r?.code)));
+
+  // ---- Round E: 8 simultaneous edits of ONE order, all built from version 0 → exactly one wins, the rest are stale
+  const E = await mkCycle(100, null);
+  const eo = await call(E, { qty: 1 });
+  const resE = await Promise.all(Array.from({ length: 8 }, (_, i) => edit(eo.id, 0, i + 2, 'admin')));
+  const okE = resE.filter((r) => r?.ok).length;
+  const staleE = resE.filter((r) => r?.code === 'errStale').length;
+  const rowE = (await api(`orders?select=version,total&id=eq.${eo.id}`)).body?.[0];
+  const editsE = (await api(`order_edits?select=id&order_id=eq.${eo.id}`)).body?.length;
+  check('E: exactly one of 8 same-version edits wins, 7 are stale', okE === 1 && staleE === 7, `ok=${okE} stale=${staleE}`);
+  check('E: version bumped once and exactly one audit row written', rowE?.version === 1 && editsE === 1, `version=${rowE?.version} audit=${editsE}`);
+  const winQty = resE.findIndex((r) => r?.ok) + 2;
+  check('E: the stored total matches the winning edit only', rowE?.total === winQty * item.price, `total=${rowE?.total} expected=${winQty * item.price}`);
 } catch (e) {
   failures++;
   console.log('ERROR -', e.message);
