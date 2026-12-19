@@ -13,7 +13,7 @@ const KINDS: { kind: Kind; title: string; when: string; wa: string }[] = [
   { kind: "thu", title: "⏰ Nafasi ya mwisho (Alhamisi)", when: "Hutumwa kiotomatiki Alhamisi saa 9 mchana kwa wasioagiza bado.", wa: "Alhamisi" },
   { kind: "fri", title: "🛵 “Tunakuja” (Ijumaa)", when: "Unabonyeza kitufe mwenyewe unapoanza safari. Hutumwa kwa wote wenye oda zinazosubiri kuletwa (hawahitaji kuwa wamekubali SMS, kwa kuwa ni kuhusu oda yao), kila mmoja kwa jina lake.", wa: "Ijumaa" },
 ];
-const kindLabel: Record<string, string> = { wed: "Jumatano", thu: "Alhamisi", fri: "Ijumaa", test: "Jaribio", late_ok: "Ombi limekubaliwa", late_no: "Ombi limekataliwa" };
+const kindLabel: Record<string, string> = { wed: "Jumatano", thu: "Alhamisi", fri: "Ijumaa", test: "Jaribio", pay: "Ukumbusho wa malipo", late_ok: "Ombi limekubaliwa", late_no: "Ombi limekataliwa" };
 
 export default async function RemindersPage() {
   const cycle = await getCurrentCycle();

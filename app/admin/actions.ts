@@ -11,6 +11,7 @@ import { nextWeekdayEAT, parseEATInput } from "@/lib/time";
 import { fill, strings } from "@/lib/i18n";
 import { editOrder } from "@/lib/order-edit-db";
 import { notifyLateDecision } from "@/lib/late-db";
+import { sendPayReminders, type PaySendSummary } from "@/lib/pay-remind-db";
 import { DbUnavailableError } from "@/lib/db-error";
 import { inTanzania } from "@/lib/geo";
 import { matchSms, normalizeRef, refCandidates, type SmsOrder, type SmsStatus } from "@/lib/sms-match";
@@ -107,6 +108,20 @@ export async function setPayment(fd: FormData): Promise<ActionResult> {
   if (paid && ref) patch.payment_ref = ref;
   const { error } = await db().from("orders").update(patch).eq("id", str(fd, "order_id"));
   return finish(error);
+}
+
+/** Send the payment reminder to the customers the cook ticked (rules are re-checked on the server). */
+export async function sendPayRemindersNow(cycleId: string, customerIds: string[]): Promise<PaySendSummary> {
+  await requireAdmin();
+  const ids = (Array.isArray(customerIds) ? customerIds : []).map(String).filter((i) => /^[0-9a-f-]{36}$/i.test(i)).slice(0, 100);
+  try {
+    const r = await sendPayReminders(String(cycleId), ids);
+    refresh();
+    return r;
+  } catch (e) {
+    console.error("sendPayRemindersNow:", e instanceof Error ? e.message : e);
+    return { ok: false, reason: "Imeshindikana. Jaribu tena.", sent: 0, failed: 0, skipped: 0, segments: 0 };
+  }
 }
 
 /* ---------- standing ("every week") orders ---------- */

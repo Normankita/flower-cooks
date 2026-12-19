@@ -1,3 +1,4 @@
+import { sendCookDigest } from "@/lib/pay-remind-db";
 import { runReminder } from "@/lib/reminders-db";
 import { secretOk } from "@/lib/secret";
 
@@ -16,7 +17,17 @@ async function handle(req: Request) {
 
   const q = new URL(req.url).searchParams;
   const kind = q.get("kind");
-  if (kind !== "wed" && kind !== "thu") return Response.json({ ok: false, reason: "kind must be wed or thu" }, { status: 400 });
+  if (kind === "digest") {
+    // the cook's evening summary of unpaid orders; sends nothing when nobody is waiting
+    try {
+      const res = await sendCookDigest({ dry: q.get("dry") === "1" });
+      return Response.json(res, { status: res.ok ? 200 : 500 });
+    } catch (e) {
+      console.error("digest cron failed:", e instanceof Error ? e.message : e);
+      return Response.json({ ok: false, reason: "server error" }, { status: 500 });
+    }
+  }
+  if (kind !== "wed" && kind !== "thu") return Response.json({ ok: false, reason: "kind must be wed, thu or digest" }, { status: 400 });
   try {
     const res = await runReminder(kind, { dry: q.get("dry") === "1" });
     return Response.json(res, { status: res.ok || res.reason ? 200 : 500 });

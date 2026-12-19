@@ -7,6 +7,7 @@ import { isNetworkMessage, RETRY_DELAYS_S } from "../lib/db-error.ts";
 import { normalizeSupabaseUrl } from "../lib/supabase-url.ts";
 import { csvCell, toCsv } from "../lib/csv.ts";
 import { channelUrl } from "../lib/channel.ts";
+import { cookDigestText, groupDebtors, needsReminder, payReminderText, type PayOrder } from "../lib/pay-remind.ts";
 import { ALERT_GAP_MS, cookAlertText, deliveryWhen, lateAcceptedText, lateDeclinedText, shouldAlertCook, swahiliClock } from "../lib/late.ts";
 import { buildEditLines, canCustomerEdit, editItems, parseEditForm } from "../lib/order-edit.ts";
 import { resolveTheme } from "../lib/theme.ts";
@@ -431,6 +432,29 @@ assert.equal(channelUrl("javascript:alert(1)"), null);
   assert.equal(shouldAlertCook([], now), true); // the first request: always alert
   assert.equal(shouldAlertCook([new Date(now - 5 * 60_000).toISOString()], now), false); // alerted 5 min ago
   assert.equal(shouldAlertCook([new Date(now - ALERT_GAP_MS - 1000).toISOString()], now), true); // older waiting request: remind again
+}
+
+// Payment follow-up: who is owed a reminder, the texts
+{
+  const mk = (o: Partial<PayOrder>): PayOrder => ({ id: "o1", customer_id: "c1", name: "Asha Juma", phone: "255712345678", total: 18000, status: "delivered", payment_status: "unpaid", payment_method: "lipa", ...o });
+  assert.equal(needsReminder(mk({})), true);
+  assert.equal(needsReminder(mk({ status: "confirmed" })), false); // only after delivery
+  assert.equal(needsReminder(mk({ payment_method: "cash" })), false);
+  assert.equal(needsReminder(mk({ payment_status: "reported" })), false); // waiting on the cook, not the customer
+  assert.equal(needsReminder(mk({ payment_status: "paid" })), false);
+  const d = groupDebtors([mk({}), mk({ id: "o2", total: 9000 }), mk({ id: "o3", customer_id: "c2", name: "Baraka", total: 5000 }), mk({ id: "o4", customer_id: "c3", payment_status: "paid" })]);
+  assert.deepEqual(d.map((x) => [x.customerId, x.total, x.orderId]), [["c1", 27000, "o1"], ["c2", 5000, "o3"]]);
+  const text = payReminderText({ brand: "FlowerCooks", name: "Asha", amount: 18000, namba: "5012345", account: "NORMAN LEONARD KITA", url: "https://flowercooks.norzah.dev/order/11111111-1111-4111-8111-111111111111" });
+  assert.equal(smsSegments(text).encoding, "GSM-7", text);
+  assert.ok(smsSegments(text).segments <= 3, `reminder too long: ${smsSegments(text).length}`);
+  for (const must of ["Asha", "TSh 18,000", "Selcom Lipa Namba 5012345", "NORMAN LEONARD KITA", "/order/", "puuza"]) assert.ok(text.includes(must), must);
+  assert.ok(!payReminderText({ brand: "B", name: "A", amount: 1000, namba: "1", url: "u" }).includes("jina:"));
+  const dg = cookDigestText({ brand: "FlowerCooks", unpaid: [{ name: "Asha Juma", total: 18000 }, { name: "Baraka X", total: 9000 }], reported: 2, url: "https://x.test/admin/payments" });
+  assert.ok(dg && dg.includes("Hawajalipa: 2 (TSh 27,000): Asha, Baraka.") && dg.includes("hakiki: 2") && dg.includes("/admin/payments"));
+  assert.equal(cookDigestText({ brand: "B", unpaid: [], reported: 0, url: "u" }), null); // nothing to say: no SMS
+  const many = cookDigestText({ brand: "B", unpaid: Array.from({ length: 7 }, (_, i) => ({ name: `N${i}`, total: 1000 })), reported: 0, url: "u" });
+  assert.ok(many?.includes("N0, N1, N2, N3 +3"));
+  assert.equal(smsSegments(many ?? "").encoding, "GSM-7");
 }
 
 console.log("all unit checks passed");
