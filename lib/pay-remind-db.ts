@@ -23,13 +23,13 @@ export const toPayOrder = (o: Order): PayOrder => ({
   payment_method: o.payment_method,
 });
 
-const textFor = (cycle: Cycle, d: Debtor) =>
+const textFor = (cycle: Cycle, d: Debtor, account: string | null) =>
   payReminderText({
     brand: brand(),
     name: d.name.split(" ")[0],
     amount: d.total,
     namba: (cycle.lipa_namba ?? "").trim(),
-    account: cycle.lipa_name,
+    account,
     url: `${site()}/order/${d.orderId}`,
   });
 
@@ -37,6 +37,12 @@ export type DebtorRow = Debtor & { text: string; sent: boolean };
 
 /** Customers the cook can remind for this cycle (delivered, Lipa or cash, still unpaid), with their text and whether one was already sent. */
 export async function reminderRows(cycle: Cycle, orders: Order[]): Promise<DebtorRow[]> {
+  // An older cycle may predate the account name being saved in Settings: use the most recent one that has it.
+  let account = (cycle.lipa_name ?? "").trim() || null;
+  if (!account) {
+    const r = await db().from("cycles").select("lipa_name").not("lipa_name", "is", null).neq("lipa_name", "").order("created_at", { ascending: false }).limit(1);
+    account = (((r.data ?? []) as { lipa_name: string }[])[0]?.lipa_name ?? "").trim() || null;
+  }
   const debtors = groupDebtors(orders.map(toPayOrder).filter((o) => o.customer_id), Date.now() > new Date(cycle.delivery_at).getTime());
   if (debtors.length === 0) return [];
   const { data, error } = await db().from("message_log").select("customer_id,status,created_at").eq("cycle_id", cycle.id).eq("channel", "sms").eq("kind", "pay");
@@ -45,7 +51,7 @@ export async function reminderRows(cycle: Cycle, orders: Order[]): Promise<Debto
       .filter((r) => r.status === "sent" || (r.status === "queued" && Date.now() - new Date(r.created_at).getTime() < STALE_QUEUED_MS))
       .map((r) => r.customer_id),
   );
-  return debtors.map((d) => ({ ...d, text: textFor(cycle, d), sent: logged.has(d.customerId) }));
+  return debtors.map((d) => ({ ...d, text: textFor(cycle, d, account), sent: logged.has(d.customerId) }));
 }
 
 export type PaySendSummary = { ok: boolean; reason?: string; sent: number; failed: number; skipped: number; segments: number };
