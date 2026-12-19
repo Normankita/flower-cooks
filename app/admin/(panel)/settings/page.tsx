@@ -16,7 +16,7 @@ export default async function Settings() {
       <section className="card space-y-2">
         <h2 className="font-semibold">📩 Ukumbusho wa malipo wa kiotomatiki</h2>
         <p className="text-sm text-stone-600">
-          Kila siku saa 2 usiku, wateja walioletewa oda ya Lipa (saa 3 hadi 48 zilizopita) ambao bado hawajalipa hutumiwa ujumbe wa heshima mara moja kwa mzunguko.
+          Kila siku saa 2 usiku, wateja walioletewa oda (saa 3 hadi 48 zilizopita), wa Lipa au taslimu, ambao bado hawajalipa hutumiwa ujumbe wa heshima mara moja kwa mzunguko.
           Saa 12 jioni unatumiwa muhtasari wa wasiolipa ili uthibitishe malipo kwanza.
         </p>
         <div className="flex flex-wrap items-center justify-between gap-2">

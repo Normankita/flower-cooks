@@ -13,11 +13,11 @@ export type PayOrder = {
 };
 
 /**
- * A customer owes a reminder when a Lipa order was delivered and nothing has been paid or reported yet.
+ * A customer owes a reminder when an order (Lipa or cash) was delivered and nothing has been paid or reported yet.
  * `pastDelivery` (the cycle's delivery time has passed) also counts an order the cook forgot to mark "Imeletwa".
  */
 export const needsReminder = (o: Pick<PayOrder, "status" | "payment_status" | "payment_method">, pastDelivery = false) =>
-  (o.status === "delivered" || (pastDelivery && o.status === "confirmed")) && o.payment_method === "lipa" && o.payment_status === "unpaid";
+  (o.status === "delivered" || (pastDelivery && o.status === "confirmed")) && o.payment_status === "unpaid";
 
 export type Debtor = { customerId: string; name: string; phone: string; total: number; orderId: string };
 
@@ -43,7 +43,7 @@ export function payReminderText(o: { brand: string; name: string; amount: number
   const acc = o.account ? ` (jina: ${o.account})` : "";
   return (
     `${o.brand}: Habari ${o.name}, asante kwa oda yako! Tafadhali kamilisha malipo ya ${money(o.amount)} kupitia Selcom Lipa Namba ${o.namba}${acc}. ` +
-    `Ukimaliza, tuma ujumbe wa malipo hapa: ${o.url} au tuambie umelipa. Kama umeshalipa, puuza ujumbe huu. Asante!`
+    `Ukimaliza, tuma ujumbe wa malipo hapa: ${o.url} au tuambie umelipa. Kama umeshalipa (hata pesa taslimu), tafadhali puuza ujumbe huu. Asante!`
   );
 }
 

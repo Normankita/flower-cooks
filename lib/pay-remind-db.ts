@@ -35,7 +35,7 @@ const textFor = (cycle: Cycle, d: Debtor) =>
 
 export type DebtorRow = Debtor & { text: string; sent: boolean };
 
-/** Customers the cook can remind for this cycle (delivered, Lipa, still unpaid), with their text and whether one was already sent. */
+/** Customers the cook can remind for this cycle (delivered, Lipa or cash, still unpaid), with their text and whether one was already sent. */
 export async function reminderRows(cycle: Cycle, orders: Order[]): Promise<DebtorRow[]> {
   const debtors = groupDebtors(orders.map(toPayOrder).filter((o) => o.customer_id), Date.now() > new Date(cycle.delivery_at).getTime());
   if (debtors.length === 0) return [];

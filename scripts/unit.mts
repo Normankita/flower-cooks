@@ -441,7 +441,7 @@ assert.equal(channelUrl("javascript:alert(1)"), null);
   assert.equal(needsReminder(mk({ status: "confirmed" })), false); // only after delivery
   assert.equal(needsReminder(mk({ status: "confirmed" }), true), true); // delivery time passed, cook forgot "Imeletwa"
   assert.equal(needsReminder(mk({ status: "cancelled" }), true), false);
-  assert.equal(needsReminder(mk({ payment_method: "cash" })), false);
+  assert.equal(needsReminder(mk({ payment_method: "cash" })), true); // cash customers who never paid are chased too
   assert.equal(needsReminder(mk({ payment_status: "reported" })), false); // waiting on the cook, not the customer
   assert.equal(needsReminder(mk({ payment_status: "paid" })), false);
   const d = groupDebtors([mk({}), mk({ id: "o2", total: 9000 }), mk({ id: "o3", customer_id: "c2", name: "Baraka", total: 5000 }), mk({ id: "o4", customer_id: "c3", payment_status: "paid" })]);

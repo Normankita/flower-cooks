@@ -45,7 +45,7 @@ export default function PayReminder({ cycleId, rows, smsReady }: { cycleId: stri
   if (rows.length === 0) {
     return (
       <div className="space-y-2">
-        <p className="text-sm text-stone-500">Hakuna wa kukumbushwa bado: wanaoonekana hapa ni wenye oda ya Lipa isiyolipwa ambayo muda wake wa kuletwa umepita (au imewekwa “Imeletwa”).</p>
+        <p className="text-sm text-stone-500">Hakuna wa kukumbushwa bado: wanaoonekana hapa ni wenye oda isiyolipwa (Lipa au taslimu) ambayo muda wake wa kuletwa umepita (au imewekwa “Imeletwa”).</p>
         <button type="button" className="btn btn-sm" disabled>📩 Tuma ukumbusho (0)</button>
       </div>
     );
