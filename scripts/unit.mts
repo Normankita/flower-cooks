@@ -7,7 +7,7 @@ import { isNetworkMessage, RETRY_DELAYS_S } from "../lib/db-error.ts";
 import { normalizeSupabaseUrl } from "../lib/supabase-url.ts";
 import { csvCell, toCsv } from "../lib/csv.ts";
 import { channelUrl } from "../lib/channel.ts";
-import { cookDigestText, groupDebtors, needsReminder, payReminderText, type PayOrder } from "../lib/pay-remind.ts";
+import { autoWindow, cookDigestText, groupDebtors, needsReminder, payReminderText, type PayOrder } from "../lib/pay-remind.ts";
 import { ALERT_GAP_MS, cookAlertText, deliveryWhen, lateAcceptedText, lateDeclinedText, shouldAlertCook, swahiliClock } from "../lib/late.ts";
 import { buildEditLines, canCustomerEdit, editItems, parseEditForm } from "../lib/order-edit.ts";
 import { resolveTheme } from "../lib/theme.ts";
@@ -439,6 +439,8 @@ assert.equal(channelUrl("javascript:alert(1)"), null);
   const mk = (o: Partial<PayOrder>): PayOrder => ({ id: "o1", customer_id: "c1", name: "Asha Juma", phone: "255712345678", total: 18000, status: "delivered", payment_status: "unpaid", payment_method: "lipa", ...o });
   assert.equal(needsReminder(mk({})), true);
   assert.equal(needsReminder(mk({ status: "confirmed" })), false); // only after delivery
+  assert.equal(needsReminder(mk({ status: "confirmed" }), true), true); // delivery time passed, cook forgot "Imeletwa"
+  assert.equal(needsReminder(mk({ status: "cancelled" }), true), false);
   assert.equal(needsReminder(mk({ payment_method: "cash" })), false);
   assert.equal(needsReminder(mk({ payment_status: "reported" })), false); // waiting on the cook, not the customer
   assert.equal(needsReminder(mk({ payment_status: "paid" })), false);
@@ -455,6 +457,11 @@ assert.equal(channelUrl("javascript:alert(1)"), null);
   const many = cookDigestText({ brand: "B", unpaid: Array.from({ length: 7 }, (_, i) => ({ name: `N${i}`, total: 1000 })), reported: 0, url: "u" });
   assert.ok(many?.includes("N0, N1, N2, N3 +3"));
   assert.equal(smsSegments(many ?? "").encoding, "GSM-7");
+  const t0 = Date.parse("2026-12-18T17:00:00Z"); // 20:00 EAT Friday
+  assert.equal(autoWindow("2026-12-18T10:00:00Z", t0), true); // delivered 13:00 EAT, 7 h ago
+  assert.equal(autoWindow("2026-12-18T15:00:00Z", t0), false); // only 2 h ago: too soon
+  assert.equal(autoWindow("2026-12-11T10:00:00Z", t0), false); // a week old: handled by hand
+  assert.equal(autoWindow(null, t0), false);
 }
 
 console.log("all unit checks passed");

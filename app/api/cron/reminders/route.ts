@@ -1,4 +1,4 @@
-import { sendCookDigest } from "@/lib/pay-remind-db";
+import { autoPayReminders, sendCookDigest } from "@/lib/pay-remind-db";
 import { runReminder } from "@/lib/reminders-db";
 import { secretOk } from "@/lib/secret";
 
@@ -27,7 +27,17 @@ async function handle(req: Request) {
       return Response.json({ ok: false, reason: "server error" }, { status: 500 });
     }
   }
-  if (kind !== "wed" && kind !== "thu") return Response.json({ ok: false, reason: "kind must be wed, thu or digest" }, { status: 400 });
+  if (kind === "payauto") {
+    // evening payment reminder to customers who got their order 3-48 h ago and still have not paid
+    try {
+      const res = await autoPayReminders({ dry: q.get("dry") === "1" });
+      return Response.json(res, { status: res.ok ? 200 : 500 });
+    } catch (e) {
+      console.error("payauto cron failed:", e instanceof Error ? e.message : e);
+      return Response.json({ ok: false, reason: "server error" }, { status: 500 });
+    }
+  }
+  if (kind !== "wed" && kind !== "thu") return Response.json({ ok: false, reason: "kind must be wed, thu, digest or payauto" }, { status: 400 });
   try {
     const res = await runReminder(kind, { dry: q.get("dry") === "1" });
     return Response.json(res, { status: res.ok || res.reason ? 200 : 500 });

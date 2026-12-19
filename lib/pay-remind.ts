@@ -12,17 +12,20 @@ export type PayOrder = {
   payment_method: string;
 };
 
-/** A customer owes a reminder when a Lipa order was delivered and nothing has been paid or reported yet. */
-export const needsReminder = (o: Pick<PayOrder, "status" | "payment_status" | "payment_method">) =>
-  o.status === "delivered" && o.payment_method === "lipa" && o.payment_status === "unpaid";
+/**
+ * A customer owes a reminder when a Lipa order was delivered and nothing has been paid or reported yet.
+ * `pastDelivery` (the cycle's delivery time has passed) also counts an order the cook forgot to mark "Imeletwa".
+ */
+export const needsReminder = (o: Pick<PayOrder, "status" | "payment_status" | "payment_method">, pastDelivery = false) =>
+  (o.status === "delivered" || (pastDelivery && o.status === "confirmed")) && o.payment_method === "lipa" && o.payment_status === "unpaid";
 
 export type Debtor = { customerId: string; name: string; phone: string; total: number; orderId: string };
 
 /** One row per customer (several orders in a cycle are added together; the link points at the first). */
-export function groupDebtors(orders: PayOrder[]): Debtor[] {
+export function groupDebtors(orders: PayOrder[], pastDelivery = false): Debtor[] {
   const by = new Map<string, Debtor>();
   for (const o of orders) {
-    if (!needsReminder(o)) continue;
+    if (!needsReminder(o, pastDelivery)) continue;
     const d = by.get(o.customer_id);
     if (d) d.total += o.total;
     else by.set(o.customer_id, { customerId: o.customer_id, name: o.name, phone: o.phone, total: o.total, orderId: o.id });
@@ -67,3 +70,15 @@ export function cookDigestText(o: {
 
 /** Digest scope: orders whose delivery time passed, but not ancient history. */
 export const DIGEST_DAYS = 14;
+
+/**
+ * The automatic evening reminder only covers deliveries from the last two days, and not ones made in the last few
+ * hours (nobody should be asked to pay minutes after the food arrived). Older debts are chased by hand from "Malipo".
+ */
+export const AUTO_MIN_AGE_H = 3;
+export const AUTO_MAX_AGE_H = 48;
+export function autoWindow(deliveredAt: string | Date | null, now = Date.now()): boolean {
+  if (!deliveredAt) return false;
+  const h = (now - new Date(deliveredAt).getTime()) / 3600_000;
+  return h >= AUTO_MIN_AGE_H && h <= AUTO_MAX_AGE_H;
+}

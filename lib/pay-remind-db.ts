@@ -1,7 +1,7 @@
 import { db } from "./supabase";
-import { getCycle, getOrders, must } from "./data";
+import { getCycle, getOrders, getRecentCycles, must } from "./data";
 import { cookPhone } from "./late-db";
-import { cookDigestText, DIGEST_DAYS, groupDebtors, payReminderText, type Debtor, type PayOrder } from "./pay-remind";
+import { autoWindow, cookDigestText, DIGEST_DAYS, groupDebtors, payReminderText, type Debtor, type PayOrder } from "./pay-remind";
 import { smsSegments } from "./reminders";
 import { sendSms, smsConfigured } from "./sms";
 import type { Cycle, Order } from "./types";
@@ -36,7 +36,7 @@ export type DebtorRow = Debtor & { text: string; sent: boolean };
 
 /** Customers the cook can remind for this cycle (delivered, Lipa, still unpaid), with their text and whether one was already sent. */
 export async function reminderRows(cycle: Cycle, orders: Order[]): Promise<DebtorRow[]> {
-  const debtors = groupDebtors(orders.map(toPayOrder).filter((o) => o.customer_id));
+  const debtors = groupDebtors(orders.map(toPayOrder).filter((o) => o.customer_id), Date.now() > new Date(cycle.delivery_at).getTime());
   if (debtors.length === 0) return [];
   const { data, error } = await db().from("message_log").select("customer_id,status,created_at").eq("cycle_id", cycle.id).eq("channel", "sms").eq("kind", "pay");
   const logged = new Set(
@@ -166,4 +166,36 @@ export async function owingByCycle(): Promise<OwingCycle[]> {
     by.set(r.cycles.id, cur);
   }
   return [...by.values()].sort((a, b) => b.at.localeCompare(a.at)).map((c) => ({ id: c.id, title: c.title, unpaid: c.unpaid, reported: c.reported, total: c.total }));
+}
+export type AutoPaySummary = { ok: boolean; reason?: string; dry: boolean; planned: number; sent: number; failed: number; sample?: string };
+
+/**
+ * Evening reminder, sent by the scheduler: customers whose Lipa order was delivered 3-48 hours ago and is still unpaid
+ * (not "reported" either). Same safeguards as the manual button: once per customer per cycle (a manual reminder counts),
+ * re-checked server-side, claimed before sending. Set PAY_AUTO_REMIND=0 to switch it off without a deploy of code.
+ */
+export async function autoPayReminders(opts: { dry?: boolean } = {}): Promise<AutoPaySummary> {
+  const dry = !!opts.dry;
+  const base = { dry, planned: 0, sent: 0, failed: 0 };
+  if ((process.env.PAY_AUTO_REMIND ?? "").trim() === "0") return { ok: true, reason: "PAY_AUTO_REMIND=0 (imezimwa).", ...base };
+  if (!dry && !smsConfigured()) return { ok: false, reason: "SMS haijawekwa.", ...base };
+
+  const now = Date.now();
+  let planned = 0;
+  let sent = 0;
+  let failed = 0;
+  let sample: string | undefined;
+  for (const cycle of await getRecentCycles(4)) {
+    if (!(cycle.lipa_namba ?? "").trim()) continue;
+    const orders = (await getOrders(cycle.id)).filter((o) => autoWindow(o.delivered_at, now));
+    const todo = (await reminderRows(cycle, orders)).filter((r) => !r.sent);
+    if (todo.length === 0) continue;
+    planned += todo.length;
+    sample ??= todo[0].text;
+    if (dry) continue;
+    const r = await sendPayReminders(cycle.id, todo.map((t) => t.customerId));
+    sent += r.sent;
+    failed += r.failed;
+  }
+  return { ok: true, dry, planned, sent, failed, sample };
 }

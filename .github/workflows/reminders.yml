@@ -1,6 +1,8 @@
 # Sends the automatic SMS reminders (only to customers who opted in, only past customers who haven't ordered this week).
 #   Wednesday 10:00 EAT (07:00 UTC) → "wed"      Thursday 15:00 EAT (12:00 UTC) → "thu"
 #   Every day 18:00 EAT (15:00 UTC) → "digest": SMS to the cook listing who has not paid yet (nothing if all paid)
+#   Every day 20:00 EAT (17:00 UTC) → "payauto": polite payment reminder to customers delivered 3-48 h ago who have not paid
+#     (two hours after the cook's summary, so she can confirm payments first; PAY_AUTO_REMIND=0 in the app env switches it off)
 # The endpoint also refuses to send on the wrong weekday and never texts the same person twice per cycle.
 # Repo settings → Secrets and variables → Actions:
 #   Variable SITE_URL     e.g. https://flowercooks.norzah.dev
@@ -12,10 +14,11 @@ on:
     - cron: "0 7 * * 3"
     - cron: "0 12 * * 4"
     - cron: "0 15 * * *"
+    - cron: "0 17 * * *"
   workflow_dispatch:
     inputs:
       kind:
-        description: "wed, thu or digest"
+        description: "wed, thu, digest or payauto"
         required: true
         default: "wed"
       dry:
@@ -41,6 +44,7 @@ jobs:
           elif [ "$SCHEDULE" = "0 7 * * 3" ]; then KIND=wed; DRY=0
           elif [ "$SCHEDULE" = "0 12 * * 4" ]; then KIND=thu; DRY=0
           elif [ "$SCHEDULE" = "0 15 * * *" ]; then KIND=digest; DRY=0
+          elif [ "$SCHEDULE" = "0 17 * * *" ]; then KIND=payauto; DRY=0
           else echo "unknown trigger"; exit 1; fi
           echo "kind=$KIND dry=$DRY"
           curl -fsS --retry 2 --retry-delay 15 --max-time 150 -X POST \

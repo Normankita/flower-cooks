@@ -57,7 +57,7 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
   const paid = orders.filter((o) => o.payment_status === "paid");
   const sum = (l: Order[]) => l.reduce((s, o) => s + o.total, 0);
   const rows = await reminderRows(cycle, all);
-  const undelivered = unpaid.filter((o) => o.status === "confirmed" && o.payment_method === "lipa").length;
+  const undelivered = Date.now() > new Date(cycle.delivery_at).getTime() ? 0 : unpaid.filter((o) => o.status === "confirmed" && o.payment_method === "lipa").length;
 
   return (
     <div className="space-y-4">
@@ -82,11 +82,11 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
       <section className="card space-y-2">
         <h2 className="font-semibold">📩 Kumbusha wasiolipa</h2>
         <p className="text-xs text-stone-500">
-          Ujumbe wa heshima wenye kiasi, Selcom Lipa Namba {cycle.lipa_namba ?? "(haijawekwa)"} na kiungo cha kutuma ujumbe wa malipo. Wanaoonekana ni walioletewa oda ya Lipa na hawajalipa.
+          Ujumbe wa heshima wenye kiasi, Selcom Lipa Namba {cycle.lipa_namba ?? "(haijawekwa)"} na kiungo cha kutuma ujumbe wa malipo. Wanaoonekana ni wenye oda ya Lipa ambao hawajalipa na muda wa kuletwa umepita.
           Ondoa tiki kwa yeyote ambaye tayari amelipa. Kila mtu hutumiwa mara moja kwa mzunguko.
         </p>
         {!cycle.lipa_namba && <p className="text-sm text-red-700">Weka Lipa Namba ya mzunguko huu kwenye Mipangilio kwanza.</p>}
-        {undelivered > 0 && <p className="text-xs text-stone-500">Oda {undelivered} bado hazijawekwa “Imeletwa”, hazipo kwenye orodha hii.</p>}
+        {undelivered > 0 && <p className="text-xs text-stone-500">Oda {undelivered} za Lipa bado hazijafika siku ya kuletwa, hazipo kwenye orodha hii.</p>}
         <PayReminder cycleId={cycle.id} rows={rows} smsReady={smsConfigured() && !!cycle.lipa_namba} />
       </section>
 
