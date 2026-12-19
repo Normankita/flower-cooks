@@ -3,6 +3,7 @@ import { getCycle, getOrders, getRecentCycles, must } from "./data";
 import { cookPhone } from "./late-db";
 import { autoWindow, cookDigestText, DIGEST_DAYS, groupDebtors, payReminderText, type Debtor, type PayOrder } from "./pay-remind";
 import { smsSegments } from "./reminders";
+import { payAutoEnabled } from "./settings-db";
 import { sendSms, smsConfigured } from "./sms";
 import type { Cycle, Order } from "./types";
 
@@ -172,12 +173,12 @@ export type AutoPaySummary = { ok: boolean; reason?: string; dry: boolean; plann
 /**
  * Evening reminder, sent by the scheduler: customers whose Lipa order was delivered 3-48 hours ago and is still unpaid
  * (not "reported" either). Same safeguards as the manual button: once per customer per cycle (a manual reminder counts),
- * re-checked server-side, claimed before sending. Set PAY_AUTO_REMIND=0 to switch it off without a deploy of code.
+ * re-checked server-side, claimed before sending. The cook switches it off in Settings (app_settings); env PAY_AUTO_REMIND=0 is an emergency override.
  */
 export async function autoPayReminders(opts: { dry?: boolean } = {}): Promise<AutoPaySummary> {
   const dry = !!opts.dry;
   const base = { dry, planned: 0, sent: 0, failed: 0 };
-  if ((process.env.PAY_AUTO_REMIND ?? "").trim() === "0") return { ok: true, reason: "PAY_AUTO_REMIND=0 (imezimwa).", ...base };
+  if (!(await payAutoEnabled())) return { ok: true, reason: "Ukumbusho wa kiotomatiki umezimwa (Mipangilio).", ...base };
   if (!dry && !smsConfigured()) return { ok: false, reason: "SMS haijawekwa.", ...base };
 
   const now = Date.now();

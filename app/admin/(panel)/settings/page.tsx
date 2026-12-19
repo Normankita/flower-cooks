@@ -3,13 +3,33 @@ import SubmitButton from "@/components/SubmitButton";
 import ToastForm from "@/components/ToastForm";
 import { getMenu, getOffices, getCurrentCycle } from "@/lib/data";
 import { toEATInput } from "@/lib/time";
-import { saveCycle, saveItem, saveOffice } from "../../actions";
+import { getSetting, payAutoEnabled, PAY_AUTO_KEY } from "@/lib/settings-db";
+import { saveCycle, saveItem, saveOffice, setPayAuto } from "../../actions";
 
 export default async function Settings() {
   const [cycle, items, offices] = await Promise.all([getCurrentCycle(), getMenu(false), getOffices(false)]);
+  const payAuto = await payAutoEnabled();
+  const payAutoReady = await getSetting(PAY_AUTO_KEY).then(() => true, () => false); // false until migration 0014 is run
 
   return (
     <div className="space-y-6">
+      <section className="card space-y-2">
+        <h2 className="font-semibold">📩 Ukumbusho wa malipo wa kiotomatiki</h2>
+        <p className="text-sm text-stone-600">
+          Kila siku saa 2 usiku, wateja walioletewa oda ya Lipa (saa 3 hadi 48 zilizopita) ambao bado hawajalipa hutumiwa ujumbe wa heshima mara moja kwa mzunguko.
+          Saa 12 jioni unatumiwa muhtasari wa wasiolipa ili uthibitishe malipo kwanza.
+        </p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className={`badge ${payAuto ? "bg-green-100 text-green-800" : "bg-stone-200 text-stone-700"}`}>{payAuto ? "Umewashwa" : "Umezimwa"}</span>
+          <ToastForm action={setPayAuto} success={payAuto ? "Umezimwa. Hakuna SMS za kiotomatiki." : "Umewashwa ✓"}>
+            <input type="hidden" name="on" value={payAuto ? "0" : "1"} />
+            <SubmitButton className={payAuto ? "btn-red btn-sm" : "btn-green btn-sm"}>{payAuto ? "Zima" : "Washa"}</SubmitButton>
+          </ToastForm>
+        </div>
+        {!payAutoReady && <p className="text-xs text-red-700">Kitufe hiki kinahitaji migration 0014 (app_settings) kwenye Supabase kwanza.</p>}
+        <p className="text-xs text-stone-500">Kukumbusha kwa mkono kunabaki kwenye ukurasa wa Malipo, hata kikiwa kimezimwa.</p>
+      </section>
+
       {cycle && (
         <ToastForm action={saveCycle} success="Mipangilio imehifadhiwa ✓" className="card space-y-3">
           <h2 className="font-semibold">Mzunguko wa sasa</h2>

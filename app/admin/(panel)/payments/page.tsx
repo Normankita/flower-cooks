@@ -6,6 +6,7 @@ import SubmitButton from "@/components/SubmitButton";
 import ToastForm from "@/components/ToastForm";
 import { getOrders, getRecentCycles, selectCycle } from "@/lib/data";
 import { hasPassed } from "@/lib/pay-remind";
+import { payAutoEnabled } from "@/lib/settings-db";
 import { owingByCycle, reminderRows } from "@/lib/pay-remind-db";
 import { displayPhone } from "@/lib/phone";
 import { smsConfigured } from "@/lib/sms";
@@ -58,6 +59,7 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
   const paid = orders.filter((o) => o.payment_status === "paid");
   const sum = (l: Order[]) => l.reduce((s, o) => s + o.total, 0);
   const rows = await reminderRows(cycle, all);
+  const auto = await payAutoEnabled();
   const undelivered = hasPassed(cycle.delivery_at) ? 0 : unpaid.filter((o) => o.status === "confirmed" && o.payment_method === "lipa").length;
 
   return (
@@ -85,6 +87,10 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
         <p className="text-xs text-stone-500">
           Ujumbe wa heshima wenye kiasi, Selcom Lipa Namba {cycle.lipa_namba ?? "(haijawekwa)"} na kiungo cha kutuma ujumbe wa malipo. Wanaoonekana ni wenye oda ya Lipa ambao hawajalipa na muda wa kuletwa umepita.
           Ondoa tiki kwa yeyote ambaye tayari amelipa. Kila mtu hutumiwa mara moja kwa mzunguko.
+        </p>
+        <p className="text-xs text-stone-500">
+          Ukumbusho wa kiotomatiki (saa 2 usiku): <b className={auto ? "text-green-700" : "text-stone-700"}>{auto ? "umewashwa" : "umezimwa"}</b> ·{" "}
+          <Link href="/admin/settings" className="underline">badilisha kwenye Mipangilio</Link>
         </p>
         {!cycle.lipa_namba && <p className="text-sm text-red-700">Weka Lipa Namba ya mzunguko huu kwenye Mipangilio kwanza.</p>}
         {undelivered > 0 && <p className="text-xs text-stone-500">Oda {undelivered} za Lipa bado hazijafika siku ya kuletwa, hazipo kwenye orodha hii.</p>}

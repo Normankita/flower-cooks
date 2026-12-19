@@ -11,6 +11,7 @@ import { nextWeekdayEAT, parseEATInput } from "@/lib/time";
 import { fill, strings } from "@/lib/i18n";
 import { editOrder } from "@/lib/order-edit-db";
 import { notifyLateDecision } from "@/lib/late-db";
+import { PAY_AUTO_KEY, setSetting } from "@/lib/settings-db";
 import { sendPayReminders, type PaySendSummary } from "@/lib/pay-remind-db";
 import { DbUnavailableError } from "@/lib/db-error";
 import { inTanzania } from "@/lib/geo";
@@ -122,6 +123,13 @@ export async function sendPayRemindersNow(cycleId: string, customerIds: string[]
     console.error("sendPayRemindersNow:", e instanceof Error ? e.message : e);
     return { ok: false, reason: "Imeshindikana. Jaribu tena.", sent: 0, failed: 0, skipped: 0, segments: 0 };
   }
+}
+
+/** The cook switches the automatic evening payment reminder on or off. */
+export async function setPayAuto(fd: FormData): Promise<ActionResult> {
+  await requireAdmin();
+  const error = await setSetting(PAY_AUTO_KEY, str(fd, "on") === "1" ? "on" : "off");
+  return finish(error);
 }
 
 /* ---------- standing ("every week") orders ---------- */
