@@ -5,7 +5,7 @@ import SmsReconcile from "@/components/SmsReconcile";
 import SubmitButton from "@/components/SubmitButton";
 import ToastForm from "@/components/ToastForm";
 import { getOrders, getRecentCycles, selectCycle } from "@/lib/data";
-import { reminderRows } from "@/lib/pay-remind-db";
+import { owingByCycle, reminderRows } from "@/lib/pay-remind-db";
 import { displayPhone } from "@/lib/phone";
 import { smsConfigured } from "@/lib/sms";
 import { tzs } from "@/lib/time";
@@ -44,9 +44,13 @@ function PayRow({ o, paid }: { o: Order; paid: boolean }) {
 }
 
 export default async function PaymentsPage({ searchParams }: { searchParams: Promise<{ c?: string }> }) {
-  const cycle = await selectCycle((await searchParams).c);
+  const picked = (await searchParams).c;
+  const owing = await owingByCycle();
+  // With no cycle chosen, open the most recent one that still has money to chase (the current cycle may be brand new and empty).
+  const cycle = await selectCycle(picked ?? owing[0]?.id);
   if (!cycle) return <p className="card">Hakuna mzunguko.</p>;
   const [all, cycles] = await Promise.all([getOrders(cycle.id), getRecentCycles()]);
+  const others = owing.filter((o) => o.id !== cycle.id);
   const orders = all.filter(live);
   const unpaid = orders.filter((o) => o.payment_status === "unpaid");
   const reported = orders.filter((o) => o.payment_status === "reported");
@@ -58,6 +62,17 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
   return (
     <div className="space-y-4">
       <CycleSwitcher cycles={cycles} current={cycle.id} />
+      {others.length > 0 && (
+        <section className="card space-y-1 text-sm">
+          <h2 className="font-semibold text-red-800">Bado hawajalipa kwenye mizunguko mingine</h2>
+          {others.map((o) => (
+            <Link key={o.id} href={`/admin/payments?c=${o.id}`} className="flex flex-wrap justify-between gap-2 underline">
+              <span>{o.title}</span>
+              <span>{o.unpaid > 0 ? `${o.unpaid} hawajalipa (${tzs(o.total)})` : ""}{o.unpaid > 0 && o.reported > 0 ? " · " : ""}{o.reported > 0 ? `${o.reported} wametaja muamala` : ""}</span>
+            </Link>
+          ))}
+        </section>
+      )}
       <div className="grid grid-cols-3 gap-2 text-center text-sm">
         <div className="card"><div className="text-xs text-green-700">Imelipwa ({paid.length})</div><b>{tzs(sum(paid))}</b></div>
         <div className="card"><div className="text-xs text-amber-700">Imetajwa ({reported.length})</div><b>{tzs(sum(reported))}</b></div>

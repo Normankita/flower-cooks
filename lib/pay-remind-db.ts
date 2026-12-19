@@ -143,3 +143,27 @@ export async function sendCookDigest(opts: { dry?: boolean } = {}): Promise<Dige
   const r = await sendSms(to, text, `fc-digest-${new Date().toISOString().slice(0, 10)}`);
   return r.ok ? { ok: true, sent: true, text } : { ok: false, sent: false, reason: r.error, text };
 }
+
+export type OwingCycle = { id: string; title: string; unpaid: number; reported: number; total: number };
+
+/** Cycles (most recent first) that still have unpaid or reported-but-unconfirmed orders, so none gets forgotten. */
+export async function owingByCycle(): Promise<OwingCycle[]> {
+  const res = await db()
+    .from("orders")
+    .select("cycle_id,status,payment_status,total,cycles!inner(id,title,delivery_at)")
+    .in("status", ["confirmed", "delivered"])
+    .in("payment_status", ["unpaid", "reported"])
+    .lt("cycles.delivery_at", new Date().toISOString());
+  const rows = (must(res, "owingByCycle") as unknown as { payment_status: string; total: number; cycles: { id: string; title: string; delivery_at: string } }[] | null) ?? [];
+  const by = new Map<string, OwingCycle & { at: string }>();
+  for (const r of rows) {
+    const cur = by.get(r.cycles.id) ?? { id: r.cycles.id, title: r.cycles.title, unpaid: 0, reported: 0, total: 0, at: r.cycles.delivery_at };
+    if (r.payment_status === "reported") cur.reported++;
+    else {
+      cur.unpaid++;
+      cur.total += r.total;
+    }
+    by.set(r.cycles.id, cur);
+  }
+  return [...by.values()].sort((a, b) => b.at.localeCompare(a.at)).map((c) => ({ id: c.id, title: c.title, unpaid: c.unpaid, reported: c.reported, total: c.total }));
+}
