@@ -82,3 +82,5 @@ export function autoWindow(deliveredAt: string | Date | null, now = Date.now()):
   const h = (now - new Date(deliveredAt).getTime()) / 3600_000;
   return h >= AUTO_MIN_AGE_H && h <= AUTO_MAX_AGE_H;
 }
+/** Has this time already passed? (kept here so pages need not call Date.now() while rendering) */
+export const hasPassed = (iso: string | Date, now = Date.now()) => now > new Date(iso).getTime();

@@ -5,6 +5,7 @@ import SmsReconcile from "@/components/SmsReconcile";
 import SubmitButton from "@/components/SubmitButton";
 import ToastForm from "@/components/ToastForm";
 import { getOrders, getRecentCycles, selectCycle } from "@/lib/data";
+import { hasPassed } from "@/lib/pay-remind";
 import { owingByCycle, reminderRows } from "@/lib/pay-remind-db";
 import { displayPhone } from "@/lib/phone";
 import { smsConfigured } from "@/lib/sms";
@@ -57,7 +58,7 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
   const paid = orders.filter((o) => o.payment_status === "paid");
   const sum = (l: Order[]) => l.reduce((s, o) => s + o.total, 0);
   const rows = await reminderRows(cycle, all);
-  const undelivered = Date.now() > new Date(cycle.delivery_at).getTime() ? 0 : unpaid.filter((o) => o.status === "confirmed" && o.payment_method === "lipa").length;
+  const undelivered = hasPassed(cycle.delivery_at) ? 0 : unpaid.filter((o) => o.status === "confirmed" && o.payment_method === "lipa").length;
 
   return (
     <div className="space-y-4">
